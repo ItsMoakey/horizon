@@ -332,41 +332,6 @@ impl Game<'_> {
             0.0
         }
     }
-    /// `Entity.move`'s fall reset for an entity that keeps a fall and moves on
-    /// by `moved` from `from`: a move of a block or more casts up to 8 blocks
-    /// of it (`ClipContext.Block.FALLDAMAGE_RESETTING`, `ClipContext.Fluid.WATER`)
-    /// and a hit resets the fall, before the move's own drop counts.
-    pub(super) fn vehicle_fall_reset(&self, fall: f64, from: Vec3, moved: Vec3) -> f64 {
-        let length = moved.length_squared();
-        if fall == 0.0 || length < 1.0 {
-            return fall;
-        }
-        let reset = &self.res.motion().fall_reset;
-        let fluids = &self.res.motion().fluids;
-        let to = from.add_vector(moved.normalize().scale(length.sqrt().min(8.0)));
-        let hit = horizon_core::geometry::traverse_blocks(from, to, 1_000_000, |p| {
-            // A tagged block clips as a full block, not its collider.
-            let name = &self.res.facts().get(self.world.block(p.x, p.y, p.z)).name;
-            if reset.contains(&**name) && VoxelShape::block().clip(from, to, p).is_some() {
-                return Some(());
-            }
-            // The water's shape, through the shared fluid shape cache.
-            horizon_client::entities::water_clip(
-                &self.loop_context,
-                &self.world,
-                fluids,
-                from,
-                to,
-                p,
-            )
-            .then_some(())
-        });
-        if matches!(hit, Ok(Some(()))) {
-            0.0
-        } else {
-            fall
-        }
-    }
     /// `Entity.updateFluidInteraction` samples both fluids before a boat
     /// moves. A later block pass can also mark water for the next check.
     fn sample_boat_fluids(&self, b: &mut Boat) {
