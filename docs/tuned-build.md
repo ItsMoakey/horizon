@@ -71,20 +71,20 @@ them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes
 
 ### In the Nightlies
 
-`game-build.yml` builds Linux x64 and Windows x64 with the recordings that `tools/ci/recordings.json` names. Each is a file
-of a GitHub release, and the build only uses it when it has the SHA-256 that is written there. So it can lie in a
-contributor's repository: nobody can change it later without a reviewed pull request here. The build is a normal one, and
-says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
-read, or when the tuned build fails, takes too long or makes a program that a release check refuses. To go back to
-normal builds, take the entry out.
+`game-build.yml` builds Linux x64 and Windows x64 with the recordings that `tools/ci/recordings.json` names. They are files
+of the release `recordings` of [horizon-recordings](https://github.com/horizon-rust/horizon-recordings), and the build only
+uses one with the right SHA-256. It makes a normal build, and says why in a warning, when none is stored, when it is from
+another version of Rust, when it doesn't download or can't be read, or when the tuned build fails, takes too long or makes a
+program that a release check refuses. So a recording can never stop a Nightly. To go back to normal builds, take the entry
+out.
 
 To store a new one, on each of the two systems:
 
 1. Run `python3 tools/tuned_build.py` on an up to date main.
-2. Run `python3 tools/ci/recording.py pack linux target/tuned/play.profdata --release URL` (or `pack windows`). `URL` is
-   `https://github.com/<owner>/<repository>/releases/download/<tag>/`; without it, it is this repository's release
-   `recordings`. It packs the recording and changes `recordings.json`.
-3. Upload the packed file to that release, and open a pull request with the change of `recordings.json`.
+2. Run `python3 tools/ci/recording.py pack linux target/tuned/play.profdata` (or `pack windows`). It packs the recording and
+   changes `recordings.json`.
+3. Upload the packed file to the release `recordings` of horizon-recordings, and open a pull request with the
+   change of `recordings.json`.
 
 Do it about every week, after a change of the release profile, and for each new version of Rust. The build warns when the
 recording is over 7 days old. A recording holds function names and counts. It decides how Rust compiles the code and not what

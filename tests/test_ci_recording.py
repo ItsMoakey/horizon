@@ -25,10 +25,9 @@ class RecordingTests(unittest.TestCase):
         self.folder = Path(folder.name)
         play = self.folder / "play.profdata"
         play.write_bytes(COUNTS)
-        release = "https://github.com/someone/recordings/releases/download/new/"
-        packed, entry = recording.pack("linux", play, release, "a" * 40, "1.99.1", MADE)
+        packed, entry = recording.pack("linux", play, "a" * 40, "1.99.1", MADE)
         self.stored = {"linux": entry}
-        self.assets = {release + packed.name: packed.read_bytes()}
+        self.assets = {recording.RELEASE + packed.name: packed.read_bytes()}
         self.out = self.folder / "fetched.profdata"
 
     def fetch(self, system="linux", rust="1.99.1", today=MADE, manifest=None):
@@ -68,7 +67,6 @@ class RecordingTests(unittest.TestCase):
                 ("a download that ends early", http.client.IncompleteRead(b"x"), entry, {}),
                 ("other content", good + b"x", entry, {}),
                 ("the named file, but no xz", broken, {**entry, "sha256": hashlib.sha256(broken).hexdigest()}, {}),
-                ("a file from elsewhere", good, {**entry, "url": url.replace("github.com", "example.com")}, {}),
                 ("two streams in one file", two, {**entry, "sha256": hashlib.sha256(two).hexdigest()}, {}),
                 ("a missing key", good, {"rust": "1.99.1"}, {}),
                 ("a wrong date", good, {**entry, "made": "yesterday"}, {}),
@@ -77,8 +75,7 @@ class RecordingTests(unittest.TestCase):
                 ("no JSON", good, entry, {"manifest": "{"}),
                 ("a list", good, entry, {"manifest": "[]"})):
             with self.subTest(name):
-                self.assets = {url: asset, url.replace("github.com", "example.com"): asset}
-                self.stored["linux"] = entry_now
+                self.assets[url], self.stored["linux"] = asset, entry_now
                 self.out.write_bytes(b"an earlier one")
                 problem, _ = self.fetch(**how)
                 self.assertTrue(problem)

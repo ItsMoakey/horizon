@@ -2,11 +2,11 @@
 """The stored recordings that the Nightly's tuned builds use (docs/tuned-build.md, "In the Nightlies").
 
     python3 tools/ci/recording.py fetch linux FILE            # game-build.yml: FILE, when a usable one is stored
-    python3 tools/ci/recording.py pack linux play.profdata    # after tools/tuned_build.py: the file to upload to a release
+    python3 tools/ci/recording.py pack linux play.profdata    # after tools/tuned_build.py: the file to upload
 
-recordings.json names one for each system: a file of a GitHub release, this repository's or a contributor's, and its SHA-256.
-So other bytes are never used, and a new recording reaches players only through a reviewed pull request. Taking a system out
-of it makes its builds normal ones again.
+The recordings are assets of the release `recordings` of horizon-rust/horizon-recordings, made by recordings.yml.
+recordings.json names one for each system, with its SHA-256, so a new one reaches players only through a reviewed pull
+request. Taking a system out of it makes its builds normal ones again.
 """
 import argparse
 import datetime
@@ -23,8 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STORED = Path(__file__).with_name("recordings.json")
-GITHUB = "https://github.com/"
-RELEASE = GITHUB + "horizon-rust/horizon/releases/download/recordings/"
+RELEASE = "https://github.com/horizon-rust/horizon-recordings/releases/download/recordings/"
 # The systems that tools/tuned_build.py was measured on, by their names in game-build.yml.
 SYSTEMS = ("linux", "windows")
 # An older one still works, but after a week only half of what runs most still has its counts (docs/tuned-build.md).
@@ -82,11 +81,9 @@ def checked(system: str, out: Path, stored: dict, rust: str, today: datetime.dat
     days = (today - datetime.date.fromisoformat(entry["made"])).days
     if days < 0:
         return f"the stored recording is from {entry['made']}, which is yet to come"
-    if not entry["url"].startswith(GITHUB):
-        return f"{entry['url']} is not on GitHub"
-    packed = download(entry["url"])
+    packed = download(RELEASE + entry["file"])
     if hashlib.sha256(packed).hexdigest() != entry["sha256"]:
-        return f"{entry['url']} is not the file that recordings.json names"
+        return f"{entry['file']} is not the file that recordings.json names"
     recording = unpack(packed)
     print(f"the recording of {entry['commit'][:10]}, {days} days old")
     if days > OLD_DAYS:
@@ -96,14 +93,14 @@ def checked(system: str, out: Path, stored: dict, rust: str, today: datetime.dat
     return None
 
 
-def pack(system: str, recording: Path, release: str, commit: str, rust: str, today: datetime.date) -> tuple[Path, dict]:
-    """The packed recording beside `recording`, to upload to `release`, and its entry in recordings.json."""
+def pack(system: str, recording: Path, commit: str, rust: str, today: datetime.date) -> tuple[Path, dict]:
+    """The packed recording beside `recording`, and its entry in recordings.json."""
     packed = lzma.compress(recording.read_bytes())
     digest = hashlib.sha256(packed).hexdigest()
     # Named after its content: an old Nightly's commit still finds its own.
     file = recording.with_name(f"{system}-{digest[:16]}.profdata.xz")
     file.write_bytes(packed)
-    return file, {"url": release + file.name, "sha256": digest, "commit": commit, "rust": rust, "made": today.isoformat()}
+    return file, {"file": file.name, "sha256": digest, "commit": commit, "rust": rust, "made": today.isoformat()}
 
 
 def main() -> int:
@@ -111,7 +108,6 @@ def main() -> int:
     parser.add_argument("what", choices=("fetch", "pack"))
     parser.add_argument("system", choices=SYSTEMS)
     parser.add_argument("file", type=Path)
-    parser.add_argument("--release", default=RELEASE, help="for pack: where the file will be, up to its name (default: %(default)s)")
     args = parser.parse_args()
     today = datetime.datetime.now(datetime.timezone.utc).date()
     if args.what == "fetch":
@@ -125,9 +121,9 @@ def main() -> int:
         return 0
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     stored = json.loads(STORED.read_text(encoding="utf-8"))
-    file, stored[args.system] = pack(args.system, args.file, args.release, commit, rust_version(), today)
+    file, stored[args.system] = pack(args.system, args.file, commit, rust_version(), today)
     STORED.write_text(json.dumps(stored, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-    print(f"upload {file}, so that it is at {stored[args.system]['url']}, and open a pull request with {STORED.relative_to(ROOT)}")
+    print(f"upload {file} to the release `recordings` of horizon-recordings, and open a pull request with {STORED.relative_to(ROOT)}")
     return 0
 
 
