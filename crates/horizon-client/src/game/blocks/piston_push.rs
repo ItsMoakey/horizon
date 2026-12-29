@@ -2700,6 +2700,42 @@ mod h255_mob_piston_ground_tests {
             &mut Vec::new(),
         );
     }
+    /// `PistonMovingBlockEntity.moveEntityByPiston` checks the pushed body's
+    /// blocks immediately, even when only its edge enters water.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piston_push_into_water_breaks_a_mobs_fall_immediately() {
+        with_game(|game| {
+            assert!(game.run_command("setblock 5 202 4 water"));
+            for (n, x, fall) in [(1, 4.5, 0.0), (2, 8.5, 5.0)] {
+                let i = added_mob(game, n, "pig", true, x);
+                game.mobs[i].fall_distance = 5.0;
+                added_push(game, i, Vec3::new(0.25, 0.0, 0.0));
+                assert_eq!(game.mobs[i].position.x, x + 0.25);
+                assert_eq!(game.mobs[i].fall_distance, fall, "at x={x}");
+            }
+        });
+    }
+
+    /// The native `Entity.move(SELF)` displacement takes the x leg first.
+    /// The second pig's straight diagonal would hit water, but its actual path is dry.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_move_breaks_a_fall_only_on_the_axes_it_crosses() {
+        with_game(|game| {
+            assert!(game.run_command("setblock 6 202 4 water"));
+            assert!(game.run_command("setblock 10 202 6 water"));
+            for (n, x, fall) in [(1, 4.5, 0.0), (2, 8.5, 5.0)] {
+                let i = added_mob(game, n, "pig", true, x);
+                game.mobs[i].fall_distance = 5.0;
+                let pig = game.entity(game.mobs[i].id).unwrap();
+                assert!(game.entity_move_self(pig, [3.0, 0.0, 3.0]));
+                assert_eq!(game.mobs[i].position, Vec3::new(x + 3.0, 202.0, 7.5));
+                assert_eq!(game.mobs[i].fall_distance, fall, "at x={x}");
+            }
+        });
+    }
+
     /// `Entity.move(PISTON, …)` of a stand a cobweb holds: the push is not scaled, but it
     /// uses up the multiplier and stops the stand, so its next own move is free.
     #[test]

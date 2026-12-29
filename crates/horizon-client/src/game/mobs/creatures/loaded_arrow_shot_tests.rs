@@ -231,6 +231,33 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         assert_eq!(game.orbs[i].fall_distance, 0.0);
     });
 }
+/// `Entity.applyEffectsFromBlocks`: a half-block drop adds to the fall after
+/// a web resets it, but water brushing the side erases even this drop.
+#[test]
+#[ignore = "daily"]
+fn an_orb_counts_its_drop_after_a_web_but_not_in_water() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 6 201 10 cobweb"));
+        assert!(game.run_command("setblock 7 201 12 water"));
+        for z in [10, 12, 14] {
+            assert!(game.run_command(&format!(
+                "summon experience_orb 6.875 202.125 {z}.5 {{Value:1,NoGravity:1b,fall_distance:4d,Motion:[0d,-0.5d,0d]}}"
+            )));
+        }
+        game.tick_world(true).unwrap();
+        assert_eq!(game.orbs.len(), 3);
+        for orb in game.orbs.iter() {
+            assert_eq!(orb.position.y, 201.625);
+            let expected = match orb.position.z as i32 {
+                10 => 0.5,
+                12 => 0.0,
+                14 => 4.5,
+                _ => unreachable!(),
+            };
+            assert_eq!(orb.fall_distance, expected, "at {:?}", orb.position);
+        }
+    });
+}
 /// `BubbleColumnBlock.entityInside` -> `Entity.onInsideBubbleColumn` resets the fall after
 /// the move counted it: an orb dropping from dry air into a column below a glass pane
 /// (not its surface) forgets its fall that tick.
@@ -338,6 +365,34 @@ fn an_item_dropping_through_water_onto_honey_slides_before_it_splashes() {
         );
     });
 }
+/// `Entity.checkInsideBlocks` visits water under just one edge of the rocket
+/// before `checkFallDamage` can post HIT_GROUND. Both rockets start above the water.
+#[test]
+#[ignore = "daily"]
+fn water_grazed_by_a_landing_rocket_prevents_its_ground_event() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 7 200 10 water"));
+        for z in [10, 12] {
+            assert!(game.run_command(&format!(
+                "summon firework_rocket 6.9375 200.9375 {z}.5 {{LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b,Motion:[0d,-1d,0d]}}"
+            )));
+        }
+        start_events();
+        game.tick_rockets();
+        let landings: Vec<_> = crate::game::sculk::TEST_POSTED_EVENTS.with(|v| {
+            std::mem::take(v.borrow_mut().as_mut().unwrap())
+                .into_iter()
+                .filter(|e| e.0 == "minecraft:hit_ground")
+                .map(|e| e.1[2])
+                .collect()
+        });
+        stop_events();
+        assert_eq!(game.rockets.len(), 2);
+        assert!(game.rockets.iter().all(|r| r.on_ground));
+        assert_eq!(landings, [12.5]);
+    });
+}
+
 /// #14318: an angled rocket falling onto stone builds up its fall and posts
 /// HIT_GROUND when it lands (`Entity.checkFallDamage`); one falling into water
 /// splashes once (`Entity.doWaterSplashEffect`: the sound and SPLASH) and lands
