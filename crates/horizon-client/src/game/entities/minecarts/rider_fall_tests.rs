@@ -149,7 +149,9 @@ fn a_cart_landing_on_a_dripstone_tip_credits_the_stalagmite() {
         game.cart_rider_falls(VEHICLE, 0);
         let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
         game.record_combat(&events);
-        assert_eq!(game.combat.last_blow().unwrap().0, "minecraft:stalagmite");
+        assert_eq!(game.player.as_ref().unwrap().health.health(), 0.0);
+        let message = game.combat_death_message_for(horizon_client::text::Text::literal("Rider"));
+        assert_eq!(message.translation_key(), Some("death.attack.stalagmite"));
     });
 }
 
