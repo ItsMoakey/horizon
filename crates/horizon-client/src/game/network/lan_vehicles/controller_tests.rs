@@ -733,6 +733,7 @@ fn a_guests_horse_falls_and_lands() {
         &mut crate::health::TestLevel::new(0).level(),
         10.0,
         1.0,
+        horizon_world::block_landing::LandingDamage::Fall,
         &mut Vec::new(),
     );
     assert!(

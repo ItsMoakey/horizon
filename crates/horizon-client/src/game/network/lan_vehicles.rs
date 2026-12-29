@@ -720,13 +720,7 @@ impl Game<'_> {
             self.mobs[i] = m;
             let _ = self.handle_mob_events(steps);
         }
-        // Entity.move in `vehicle.move`, before the checks: a long move through
-        // water or a reset block resets the fall, which a move put back keeps
-        // (`absSnapTo` restores only the position).
-        if let Some(i) = mount {
-            self.mobs[i].fall_distance =
-                self.vehicle_fall_reset(self.mobs[i].fall_distance, old, resolved);
-        } else if let Some(i) = boat {
+        if let Some(i) = boat {
             let reset = self.vehicle_fall_reset(self.boats[i].fall_distance, old, resolved);
             self.boats.update(i, |boat| boat.fall_distance = reset);
         }
@@ -826,13 +820,24 @@ impl Game<'_> {
             let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let w = self.mob_world_base(&[]);
+                // Entity.move records the collision-resolved path. A rejected
+                // packet removes that record, so only keep accepted moves.
+                if !m.no_physics && horizon_client::entities::move_applies(wanted, resolved) {
+                    m.extra.client_moves.get_or_insert_default().add(
+                        horizon_world::entity_move::MovementRecord {
+                            from: old,
+                            to: reached,
+                            original: Some(wanted),
+                        },
+                    );
+                }
                 // absSnapTo: where and how its rider's client turned it; the
                 // rider sits on it from its own ride tick.
                 let delta = target.subtract(m.position);
                 m.position = target;
                 m.yaw = p.yaw;
                 m.head_pitch = p.pitch;
-                // setOnGroundWithMovement and doCheckFallDamage with the client's
+                // setOnGroundWithMovement and the fall check with the client's
                 // ground and move: a landing hurts the horse and its riders.
                 let mut level = horizon_client::health::DamageLevel::lent(
                     &self.world,
@@ -854,14 +859,15 @@ impl Game<'_> {
             self.mobs[i] = m;
             // propagateFallToPassengers reaches the guests through `host`: it is out
             // of `self.lan` while their packet is handled.
-            let falls: Vec<(u32, f64, f32)> = events
+            let falls: Vec<_> = events
                 .iter()
                 .filter_map(|e| match *e {
                     horizon_client::mobs::MobEvent::FallToPassengers {
                         mob,
                         distance,
                         modifier,
-                    } => Some((mob, distance, modifier)),
+                        source,
+                    } => Some((mob, distance, modifier, source)),
                     _ => None,
                 })
                 .collect();
@@ -882,7 +888,7 @@ impl Game<'_> {
                 }
             }
             let _ = self.handle_mob_events(events);
-            for (mob, distance, modifier) in falls {
+            for (mob, distance, modifier, source) in falls {
                 let riders: Vec<u32> = self
                     .lan
                     .as_ref()
@@ -894,7 +900,7 @@ impl Game<'_> {
                     .map(|g| g.conn)
                     .collect();
                 for conn in riders {
-                    self.guest_hit_by(conn, |g| g.rider_fall_damage(distance, modifier));
+                    self.guest_hit_by(conn, |g| g.rider_fall_damage(distance, modifier, source));
                 }
             }
             return;
