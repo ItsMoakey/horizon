@@ -15,6 +15,9 @@ impl Game<'_> {
         c: &mut Minecart,
         movement: Option<(Vec3, Option<Vec3>)>,
     ) {
+        c.velocity = self
+            .on_blocks(c.position, c.support.supporting_block)
+            .slime_step(c.on_ground, c.velocity);
         if c.push_by_bubble_column(
             &self.world,
             self.pack.assets.registry,

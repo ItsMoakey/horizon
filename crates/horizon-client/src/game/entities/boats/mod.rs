@@ -21,6 +21,7 @@ pub(super) use horizon_gameplay::boats::*;
 
 use super::{Game, InteractTarget, entity::Entity, entity_culling::at, pick_view_vector};
 use horizon_client::actions::Action;
+use horizon_client::entities::body_blocks::BounceRules;
 use horizon_client::entity_rules::EntityRules;
 use horizon_client::{
     blocks::Fluid,
@@ -509,8 +510,6 @@ impl Game<'_> {
                 None,
                 &mut b.support,
             );
-            // checkFallDamage saves lastYd before the collisions below zero it.
-            b.last_yd = b.velocity.y;
             // Only the first block pass counts the drop.
             let record = MovementRecord {
                 from,
@@ -519,15 +518,18 @@ impl Game<'_> {
             };
             self.boat_block_effects(&mut b, record);
             b.fall_distance = self.boat_fall(&b, b.position.y - from.y);
-            if horizon_world::entity_move::horizontal_axis_blocked(movement.x, moved.x) {
-                b.velocity.x = 0.0;
-            }
-            if horizon_world::entity_move::horizontal_axis_blocked(movement.z, moved.z) {
-                b.velocity.z = 0.0;
-            }
-            if vertical_collision {
-                b.velocity.y = 0.0;
-            }
+            let rules = BounceRules {
+                gravity: b.get_gravity(),
+                // AbstractBoat.getAirDrag
+                air_drag: 1.0,
+                bounciness: 0.0,
+                living: false,
+            };
+            b.velocity = self
+                .on_blocks(b.position, b.support.supporting_block)
+                .restitute(rules, b.velocity, movement, moved);
+            // checkFallDamage saves lastYd from applyEffectsFromBlocks, after the whole move.
+            b.last_yd = b.velocity.y;
         }
         self.boat_stuck_in_blocks(&mut b);
         // Entity.move's last step: soul sand and honey slow the boat too.
@@ -539,6 +541,11 @@ impl Game<'_> {
             b.support.supporting_block,
         );
         b.velocity = horizon_world::entity_move::scale_by_block_speed(b.velocity, factor);
+        // AbstractBoat.tick runs applyEffectsFromBlocks twice, and each steps on the block.
+        let on = self.on_blocks(b.position, b.support.supporting_block);
+        for _ in 0..2 {
+            b.velocity = on.slime_step(b.on_ground, b.velocity);
+        }
         Self::tick_boat_paddles(&mut b, &mut self.audio, self.remote.is_none());
         b
     }
@@ -2080,6 +2087,8 @@ impl Game<'_> {
 mod cobweb_tests;
 #[cfg(test)]
 mod drop_tests;
+#[cfg(test)]
+mod slime_tests;
 #[cfg(test)]
 mod small_move_tests;
 #[cfg(test)]

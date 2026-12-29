@@ -107,7 +107,7 @@ pub struct Boat {
     /// Server-side movement records from accepted driver packets.
     pub client_moves: Option<Box<horizon_world::entity_move::MovementHistory>>,
     /// `AbstractBoat.lastYd`: the vertical velocity `checkFallDamage` saw,
-    /// before the move's collisions zeroed it; `getWaterLevelAbove` scans with it.
+    /// after the move's collisions; `getWaterLevelAbove` scans with it.
     pub last_yd: f64,
     /// `Entity.stuckSpeedMultiplier`: set where the boat sits in powder snow
     /// (`PowderSnowBlock.entityInside`) or a cobweb (`WebBlock.entityInside`),
