@@ -219,6 +219,15 @@ impl Game<'_> {
         movement: MovementRecord,
         bounds_at: impl Fn(Vec3) -> Aabb,
     ) -> FallBreak {
+        self.fall_break_with(movement, bounds_at, |_| {})
+    }
+    /// Walk the same cells for a vehicle's additional block effects.
+    pub(super) fn fall_break_with(
+        &self,
+        movement: MovementRecord,
+        bounds_at: impl Fn(Vec3) -> Aabb,
+        mut on_block: impl FnMut(&str),
+    ) -> FallBreak {
         let resetting = &self.res.motion().fall_reset;
         FallBreak::along(movement, bounds_at, |at| {
             let name = &self
@@ -226,6 +235,7 @@ impl Game<'_> {
                 .facts()
                 .get(self.world.block(at.x, at.y, at.z))
                 .name;
+            on_block(name);
             FallCell {
                 resets: resetting.contains(&**name),
                 water: self

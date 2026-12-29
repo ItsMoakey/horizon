@@ -1095,20 +1095,8 @@ impl Mob {
         // steered by a client still walks its blocks here, without adding the
         // drop again. A final absSnapTo can extend the recorded path.
         if let Some(moves) = client_moves {
-            for &movement in moves.records() {
+            for movement in moves.ending_at(self.position) {
                 self.break_fall(w, movement);
-            }
-            if let Some(last) = moves.records().back()
-                && last.to.distance_squared(self.position) > f64::from(1.0e-5_f32 * 1.0e-5_f32)
-            {
-                self.break_fall(
-                    w,
-                    MovementRecord {
-                        from: last.to,
-                        to: self.position,
-                        original: None,
-                    },
-                );
             }
         }
         let mut tops = Vec::new();

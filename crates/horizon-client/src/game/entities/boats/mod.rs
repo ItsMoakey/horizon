@@ -36,6 +36,7 @@ use horizon_core::{
     random::RandomSource,
 };
 use horizon_world::collision_context::CollisionContext;
+use horizon_world::entity_move::MovementRecord;
 use horizon_world::registry::BlockStateId;
 use std::{f32::consts::PI, sync::Arc};
 
@@ -366,27 +367,26 @@ impl Game<'_> {
             fall
         }
     }
-    /// `Entity.updateFallDistanceAndCheckFallDamage` and
-    /// `AbstractBoat.checkFallDamage` after a move that went `moved_y` (with
-    /// `b` already where it landed): a move down adds to the fall in double,
-    /// the whole fall scales by the fluids multiplier of the block under its
-    /// `blockPosition` (water 0, lava 0.5), and on the ground it resets.
-    pub(super) fn boat_fall(&self, b: &Boat, moved_y: f64) -> f64 {
-        let mut fall = b.fall_distance;
-        if moved_y < 0.0 {
-            fall -= moved_y;
-        }
-        let below = self.res.facts().get(self.world.block(
-            b.position.x.floor() as i32,
-            (b.position.y.floor() as i32).wrapping_sub(1),
-            b.position.z.floor() as i32,
-        ));
-        fall *= match below.fluid {
-            Fluid::Water => 0.0,
-            Fluid::Lava => 0.5,
-            _ => 1.0,
+    /// `Entity.updateFluidInteraction` samples both fluids before a boat
+    /// moves. A later block pass can also mark water for the next check.
+    fn sample_boat_fluids(&self, b: &mut Boat) {
+        let (water, lava) =
+            b.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
+        b.fall_multiplier = if water > 0.0 {
+            0.0
+        } else if lava > 0.0 {
+            0.5
+        } else {
+            1.0
         };
-        if b.on_ground { 0.0 } else { fall }
+    }
+    /// `Entity.updateFallDistanceAndCheckFallDamage` scales the whole fall
+    /// before `AbstractBoat.checkFallDamage` resets it on landing.
+    pub(super) fn boat_fall(&self, b: &Boat, moved_y: f64) -> f64 {
+        if b.on_ground && !self.vehicle_rides(b.id) {
+            return 0.0;
+        }
+        (b.fall_distance + (-moved_y).max(0.0)) * b.fall_multiplier
     }
     /// `AbstractBoat.tick` for one boat (`controlled` when the player rides it).
     pub(super) fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
@@ -418,13 +418,7 @@ impl Game<'_> {
         }
         // `Entity.baseTick`: the boat is immersed and pushed by the current it
         // sits in (`isPushedByFluid`), before `floatBoat` scales the velocity.
-        // updateFluidInteraction: in water the fall resets.
-        if b.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context)
-            .0
-            > 0.0
-        {
-            b.fall_distance = 0.0;
-        }
+        self.sample_boat_fluids(&mut b);
         // floatBoat
         // `-getGravity()`: none with NoGravity.
         let mut vspeed = 0.0 - b.get_gravity();
@@ -534,11 +528,10 @@ impl Game<'_> {
                 b.on_ground,
             )
         {
-            let from_y = b.position.y;
+            let from = b.position;
             // A step the collisions cut to under sqrt(1e-7) is dropped; the rest of the
             // move's effects still run.
             if horizon_client::entities::move_applies(movement, moved) {
-                b.fall_distance = self.vehicle_fall_reset(b.fall_distance, b.position, moved);
                 b.position = b.position.add_vector(moved);
             }
             let vertical_collision = moved.y != movement.y;
@@ -554,8 +547,9 @@ impl Game<'_> {
             );
             // checkFallDamage saves lastYd before the collisions below zero it.
             b.last_yd = b.velocity.y;
-            // `Entity.applyEffectsFromBlocks` sums the drop from the positions.
-            b.fall_distance = self.boat_fall(&b, b.position.y - from_y);
+            // Only the first block pass counts the drop.
+            self.boat_effects_to_current(&mut b, from, Some(movement));
+            b.fall_distance = self.boat_fall(&b, b.position.y - from.y);
             if horizon_world::entity_move::horizontal_axis_blocked(movement.x, moved.x) {
                 b.velocity.x = 0.0;
             }
@@ -566,9 +560,10 @@ impl Game<'_> {
                 b.velocity.y = 0.0;
             }
         }
-        // AbstractBoat.tick's applyEffectsFromBlocks: powder snow or a cobweb makes the
-        // boat stuck, which slows its next move, and resets its fall.
-        self.boat_stuck_in_blocks(&mut b);
+        // AbstractBoat.tick repeats the direct old-to-current path without
+        // counting the drop again.
+        let old = b.previous;
+        self.boat_effects_to_current(&mut b, old, None);
         // Entity.move's last step: soul sand and honey slow the boat too.
         let factor = crate::motion::block_speed_factor_at(
             &self.world,
@@ -784,10 +779,22 @@ impl Game<'_> {
         // resets the fall of the boat the guest drives.
         if driven.contains(&id) {
             let mut b = self.boats[i].clone();
-            self.boat_stuck_in_blocks(&mut b);
+            self.sample_boat_fluids(&mut b);
+            let mut old = b.position;
+            if let Some(moves) = b.client_moves.take() {
+                old = b.previous;
+                for movement in moves.ending_at(b.position) {
+                    self.boat_block_effects(&mut b, movement);
+                }
+            }
+            // The packet already counted the drop. The direct second pass
+            // can still reset it even when the boat is stationary.
+            self.boat_effects_to_current(&mut b, old, None);
             self.boats.update(i, |boat| {
+                boat.client_moves = None;
                 boat.stuck = b.stuck;
                 boat.fall_distance = b.fall_distance;
+                boat.fall_multiplier = b.fall_multiplier;
             });
             self.refresh_boat_status(i);
         }
@@ -1015,29 +1022,39 @@ impl Game<'_> {
         }
         cells
     }
-    /// `Entity.makeStuckInBlock` from the powder snow (`PowderSnowBlock.entityInside`) and
-    /// cobweb (`WebBlock.entityInside`) cells a boat's box reaches into: each resets its fall
-    /// and the last one reached leaves the multiplier its next move spends.
-    fn boat_stuck_in_blocks(&self, b: &mut Boat) {
-        // `forEachBlockIntersectedBetween` visits the box before the move first and the box
-        // after it last, so a block the boat moves into wins over one it leaves.
-        let start = b.bounds_for(b.previous);
-        let mut cells = reached_cells(start, |_| true);
-        if b.previous != b.position {
-            cells.extend(reached_cells(b.bounds(), outside_cells(start)));
+    /// `AbstractBoat.tick` applies a single path to the current position.
+    fn boat_effects_to_current(&self, b: &mut Boat, from: Vec3, original: Option<Vec3>) {
+        self.boat_block_effects(
+            b,
+            MovementRecord {
+                from,
+                to: b.position,
+                original,
+            },
+        );
+    }
+    /// `Entity.checkInsideBlocks` visits the whole path. A cobweb or powder
+    /// snow resets the fall on contact and slows the next move. Water sets
+    /// the multiplier for the next fall check without resetting it itself.
+    fn boat_block_effects(&self, b: &mut Boat, movement: MovementRecord) {
+        let mut stuck = None;
+        let broken = self.fall_break_with(
+            movement,
+            |at| b.bounds_for(at),
+            |name| match name {
+                "minecraft:powder_snow" => stuck = Some(powder_snow_stuck()),
+                "minecraft:cobweb" => stuck = Some(horizon_client::falling_block::web_multiplier()),
+                _ => {}
+            },
+        );
+        if let Some(multiplier) = stuck {
+            b.stuck = multiplier;
         }
-        for cell in cells {
-            let name = &*self
-                .res
-                .facts()
-                .get(self.world.block(cell[0], cell[1], cell[2]))
-                .name;
-            b.stuck = match name {
-                "minecraft:powder_snow" => powder_snow_stuck(),
-                "minecraft:cobweb" => horizon_client::falling_block::web_multiplier(),
-                _ => continue,
-            };
+        if broken.reset || stuck.is_some() {
             b.fall_distance = 0.0;
+        }
+        if broken.water {
+            b.fall_multiplier = 0.0;
         }
     }
     /// `BaseFireBlock.fireDamage` of a fire block at `p`.
@@ -1779,7 +1796,8 @@ impl Game<'_> {
     }
     /// Whether a spectator must be refused this boat's menu.
     pub(super) fn boat_loot_pending(&self, id: u32) -> bool {
-        (self.persist.raw.get(&id)).is_some_and(|tag| horizon_client::save::PendingContainerLoot::from_tag(tag).is_some())
+        (self.persist.raw.get(&id))
+            .is_some_and(|tag| horizon_client::save::PendingContainerLoot::from_tag(tag).is_some())
     }
 
     /// Existing boat access routes all use the shared unpack operation.
