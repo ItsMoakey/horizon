@@ -706,11 +706,12 @@ fn a_guests_horse_falls_and_lands() {
             chunk.set(x, 199, z, stone);
         }
     }
-    // Off the fall's line: only the long moves at the end cross them.
+    // A short accepted move into the first cobweb, then a rejected move
+    // through the second one into the wall.
     chunk.set(6, 205, 4, cobweb);
-    chunk.set(8, 205, 4, cobweb);
+    chunk.set(9, 205, 4, cobweb);
     for y in 205..=207 {
-        chunk.set(10, y, 4, stone);
+        chunk.set(11, y, 4, stone);
     }
     forceload_origin(&mut game, chunk);
     assert!(game.run_command("summon minecraft:horse 4.5 210 4.5 {NoAI:1b,Tame:1b}"));
@@ -781,45 +782,58 @@ fn a_guests_horse_falls_and_lands() {
     });
     assert!(dust, "the guest sees the landing dust");
 
-    // Entity.move in `vehicle.move`: a move of a block or more casts along
-    // it (FALLDAMAGE_RESETTING, WATER), and the cobweb it crosses resets
-    // the fall (a fall loaded from its save, here) before the move counts.
-    tick_then_move(&mut game, 2, &move_to(205.5, false));
-    assert_eq!(game.mobs[0].position.y, 205.5, "the guest lifts the horse");
+    let effects = |game: &mut Game<'_>| {
+        let mut horse = game.mobs[0].clone();
+        horse.apply_effects_from_blocks(&game.mob_world_base(&[]), &mut Vec::new());
+        game.mobs[0] = horse;
+    };
+    let steer = |game: &mut Game<'_>, x, y| {
+        tick_then_move(
+            game,
+            2,
+            &play::MoveVehicleRequest {
+                position: [x, y, 4.5],
+                yaw: 0.0,
+                pitch: 0.0,
+                on_ground: false,
+            },
+        );
+    };
+    steer(&mut game, 5.25, 205.5);
+    effects(&mut game);
     game.mobs[0].fall_distance = 4.0;
-    tick_then_move(
-        &mut game,
-        2,
-        &play::MoveVehicleRequest {
-            position: [6.5, 205.5, 4.5],
-            yaw: 0.0,
-            pitch: 0.0,
-            on_ground: false,
-        },
-    );
-    assert_eq!(game.mobs[0].position.x, 6.5, "the guest moves the horse on");
-    assert_eq!(
-        game.mobs[0].fall_distance, 0.0,
-        "a long move through a cobweb resets the fall"
-    );
-    // handleMoveVehicle moves the horse before it checks the move: one
-    // into a wall is put back (moved wrongly), and keeps the reset.
+    steer(&mut game, 6.125, 205.375);
+    assert_eq!(game.mobs[0].position.x, 6.125);
+    // The packet checks the fall before LivingEntity.aiStep processes the
+    // recorded move. Even a move shorter than a block reaches the cobweb.
+    assert_eq!(game.mobs[0].fall_distance, 4.125);
+    effects(&mut game);
+    assert_eq!(game.mobs[0].fall_distance, 0.0);
+    steer(&mut game, 7.875, 205.375);
+    effects(&mut game);
     game.mobs[0].fall_distance = 4.0;
-    tick_then_move(
-        &mut game,
-        2,
-        &play::MoveVehicleRequest {
-            position: [11.5, 205.5, 4.5],
-            yaw: 0.0,
-            pitch: 0.0,
-            on_ground: false,
-        },
-    );
-    assert_eq!(game.mobs[0].position.x, 6.5, "the move is put back");
+    steer(&mut game, 12.5, 205.375);
+    assert_eq!(game.mobs[0].position.x, 7.875, "the move is put back");
+    effects(&mut game);
     assert_eq!(
-        game.mobs[0].fall_distance, 0.0,
-        "a move put back keeps the cobweb's reset"
+        game.mobs[0].fall_distance, 4.0,
+        "a rejected move leaves no contact"
     );
+
+    // The horse's side brushes water while its centre stays in the dry
+    // column. The next fall check sees the water visited by the walk.
+    let water = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:water")
+        .unwrap();
+    game.world.set(8, 205, 5, water).unwrap();
+    steer(&mut game, 8.125, 205.25);
+    effects(&mut game);
+    assert_eq!(game.mobs[0].fall_distance, 4.125);
+    steer(&mut game, 8.125, 205.25);
+    assert_eq!(game.mobs[0].fall_distance, 0.0);
 }
 
 /// handleMoveVehicle's `vehicle.move(PLAYER, ...)` runs
