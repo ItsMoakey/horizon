@@ -761,21 +761,19 @@ impl Game<'_> {
         {
             return false;
         }
-        let reset_fall = fall != 0.0
-            && length >= 1.0
-            && horizon_client::entities::fall_reset_hit(
-                &self.loop_context,
-                &self.world,
-                &self.motion.fluids,
-                |p| {
-                    let block = self.world.block(p.x, p.y, p.z);
-                    self.motion
-                        .fall_reset
-                        .contains(&*self.res.facts().get(block).name)
+        // A mod's explicit SELF displacement only spends an existing fall.
+        // Follow the same axis order and body size as the ordinary block walk.
+        let reset_fall = fall != 0.0 && {
+            let broken = self.fall_break(
+                horizon_world::entity_move::MovementRecord {
+                    from,
+                    to: position,
+                    original: Some(movement),
                 },
-                from,
-                moved,
+                |at| bounds.move_by(at.subtract(from)),
             );
+            broken.reset || broken.water
+        };
         let below = movement.y < 0.0 && movement.y != moved.y;
         let grounded = below || ground.supporting_block.is_some();
         // Only spend a pending multiplier once the whole sweep succeeded.
@@ -802,7 +800,7 @@ impl Game<'_> {
         }
         if let EntityHandle::Mob(i) = handle {
             if self.mobs[i].horizontal_collision || movement.y != moved.y {
-                self.restitute_mob_move(i, movement, moved);
+                self.finish_mob_move(i, movement, moved, None);
             }
         } else {
             self.restitute_piston(target, movement, moved);
@@ -1291,10 +1289,20 @@ impl Game<'_> {
         let Some(limited) = self.limit_piston(target, movement) else {
             return;
         };
+        // Only a locally simulated mob owns its fall and restitution.
+        let mob = match target {
+            MoveWho::Entity(EntityHandle::Mob(i)) if self.is_unoccupied_server_mob(i) => {
+                Some((i, self.mobs[i].position))
+            }
+            _ => None,
+        };
         // `limitPistonMovement` returns zero once the tick's budget is spent.
         if limited == Vec3::ZERO {
             // `Entity.move` stops there; `moveEntityByPiston` still applies
             // the block effects.
+            if let Some((i, from)) = mob {
+                self.finish_mob_move(i, limited, limited, Some(from));
+            }
             if let MoveWho::Entity(EntityHandle::Tnt(i)) = target {
                 let from = self.tnts[i].position;
                 self.tnt_piston_block_effects(i, from);
@@ -1363,16 +1371,8 @@ impl Game<'_> {
         });
 
         let tnt_from = tnt.map(|(i, from, ..)| (i, from));
-        // shortcut: unoccupied server mobs only, expand when controller/passenger authority is bound.
-        let mob = if let MoveWho::Entity(EntityHandle::Mob(i)) = target
-            && self.is_unoccupied_server_mob(i)
-        {
-            Some(i)
-        } else {
-            None
-        };
         // Entity.move updates ground before its tiny-collision return.
-        if let Some(i) = mob
+        if let Some((i, _)) = mob
             && self.mobs[i].no_ai
         {
             self.mobs[i].on_ground = limited.y < 0.0 && limited.y != resolved.y;
@@ -1396,8 +1396,8 @@ impl Game<'_> {
             self.set_pushed_on_ground(target, limited, resolved);
         });
         // Restitution reads the new landing block even when the push was blocked.
-        if let Some(i) = mob {
-            self.restitute_mob_move(i, limited, resolved);
+        if let Some((i, from)) = mob {
+            self.finish_mob_move(i, limited, resolved, Some(from));
         } else if after_move {
             self.restitute_piston(target, limited, resolved);
         }
@@ -1419,7 +1419,16 @@ impl Game<'_> {
         self.piston_cactus_contact(target, before, after, pricked);
     }
 
-    fn restitute_mob_move(&mut self, i: usize, limited: Vec3, resolved: Vec3) {
+    /// After restitution, `PistonMovingBlockEntity.moveEntityByPiston` calls
+    /// `applyEffectsFromBlocks(previousPos, position)` even for a stopped push.
+    fn finish_mob_move(
+        &mut self,
+        i: usize,
+        limited: Vec3,
+        resolved: Vec3,
+        piston_from: Option<Vec3>,
+    ) {
+        let mut events = Vec::new();
         let mut mobs = self.mobs.lift();
         let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
         // Restitution may call a block Part. Return both loans, including
@@ -1433,14 +1442,31 @@ impl Game<'_> {
                 Some(world_items!(self)),
                 Some(&self.pack.block_registries),
                 &self.damage_hooks,
-            );
-            mobs[i].restitute_movement(&world, &mut level, limited, resolved);
+            )
+            .with_attributes(&self.motion.attributes)
+            .with_epoch(self.native_lifecycle.epoch())
+            .with_entity_attachments(&self.entity_attachments);
+            let mob = &mut mobs[i];
+            mob.restitute_movement(&world, &mut level, limited, resolved);
+            if let Some(from) = piston_from {
+                let ground = if limited == Vec3::ZERO {
+                    mob.on_ground
+                } else {
+                    mob.vertical_collision_below
+                };
+                mob.piston_moved_fall(&world, &mut level, from, ground, &mut events);
+            }
         }));
         lent.give_back(&mut self.world);
         self.mobs
             .restore(mobs, horizon_client::join_seq::RestoreOrder::SurvivorsFirst);
         if let Err(payload) = result {
             std::panic::resume_unwind(payload);
+        }
+        if !events.is_empty()
+            && let Err(e) = self.handle_mob_events(events)
+        {
+            log::warn!("Horizon: piston landing: {e}");
         }
     }
 

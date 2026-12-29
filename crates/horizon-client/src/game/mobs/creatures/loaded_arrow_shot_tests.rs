@@ -187,7 +187,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: false,
                 reset_fall: false,
                 clear_freeze: false,
@@ -201,7 +202,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: false,
                 reset_fall: false,
                 clear_freeze: false,
@@ -214,7 +216,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: true,
                 reset_fall: false,
                 clear_freeze: false,
@@ -258,9 +261,8 @@ fn an_orb_counts_its_drop_after_a_web_but_not_in_water() {
         }
     });
 }
-/// `BubbleColumnBlock.entityInside` -> `Entity.onInsideBubbleColumn` resets the fall after
-/// the move counted it: an orb dropping from dry air into a column below a glass pane
-/// (not its surface) forgets its fall that tick.
+/// An orb dropping from dry air into a bubble column below a glass pane
+/// touches water and forgets its fall that tick (`Entity.checkInsideBlocks`).
 #[test]
 #[ignore = "daily"]
 fn an_orb_dropping_into_a_bubble_column_forgets_its_fall() {
@@ -308,8 +310,9 @@ fn a_landing_orb_runs_the_blocks_fall_on() {
                 OrbMove {
                     skipped: false,
                     from: Vec3::new(6.5, 201.5, 10.5),
-                    moved: Vec3::new(0.0, -0.5, 0.0),
+                    original: Some(Vec3::new(0.0, -0.5, 0.0)),
                     in_water: false,
+                    in_lava: false,
                     reset_fall: false,
                     clear_freeze: false,
                 },

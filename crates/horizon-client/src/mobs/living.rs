@@ -1227,6 +1227,33 @@ impl Mob {
             self.impulse_grace_time = prev_grace;
         }
     }
+    /// `PistonMovingBlockEntity.moveEntityByPiston` immediately applies the
+    /// blocks along the straight segment from the old position to the new one.
+    /// Use the push's own ground and support for a landing, even on an AI mob.
+    pub fn piston_moved_fall(
+        &mut self,
+        w: &MobWorld,
+        level: &mut DamageLevel<'_>,
+        from: Vec3,
+        on_ground: bool,
+        events: &mut Vec<MobEvent>,
+    ) {
+        let moved = self.position.subtract(from);
+        if self.fall_distance == 0.0 && moved.y >= 0.0 {
+            return;
+        }
+        self.on_ground = on_ground;
+        self.check_supporting_block(w, Some(moved));
+        self.break_fall(
+            w,
+            MovementRecord {
+                from,
+                to: self.position,
+                original: None,
+            },
+        );
+        self.check_fall_damage(w, level, moved, events);
+    }
     /// The part of `Entity.checkInsideBlocks` the fall check waits for: a resetting block the
     /// move's centre passes through (`Entity.onInsideBlock`) and water its box touches
     /// (`visitedFluidDuringMovement`). The rest of the walk is `effects_from_blocks`.

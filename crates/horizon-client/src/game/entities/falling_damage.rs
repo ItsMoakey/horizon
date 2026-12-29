@@ -177,6 +177,31 @@ impl BlockLandingWorld for NonLivingLanding<'_, '_> {
 }
 
 impl Game<'_> {
+    /// `Entity.applyEffectsFromBlocks` for a free rocket or an experience orb.
+    /// A resetting block forgets the old fall, then the recorded drop counts,
+    /// then `EntityFluidInteraction.getFallDistanceMultiplier` scales the sum.
+    pub(super) fn fall_after_move(
+        &self,
+        fall: f64,
+        movement: MovementRecord,
+        bounds_at: impl Fn(Vec3) -> Aabb,
+        in_water: bool,
+        in_lava: bool,
+    ) -> f64 {
+        let dy = movement.to.y - movement.from.y;
+        if in_water || (fall == 0.0 && dy >= 0.0) {
+            return 0.0;
+        }
+        let broken = self.fall_break(movement, bounds_at);
+        if broken.water {
+            return 0.0;
+        }
+        let mut fall = if broken.reset { 0.0 } else { fall };
+        if dy < 0.0 {
+            fall -= dy;
+        }
+        if in_lava { fall * 0.5 } else { fall }
+    }
     /// `Block.fallOn` for entity `id`, which isn't living, landing at `at`
     /// (its box `bounds`) after falling `fall`, at `getOnPosLegacy` in its
     /// supporting column. Returns the arguments it called
