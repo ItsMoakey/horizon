@@ -444,3 +444,33 @@ fn a_guest_lands_on_one_clutch_of_eggs_and_steps_on_another_after_teleporting() 
     assert!(g.run_command("execute if block 12 100 12 minecraft:turtle_egg[eggs=1]"));
     assert!(g.run_command("execute if block 4 100 5 minecraft:turtle_egg[eggs=1]"));
 }
+
+/// Only the last four blocks of a ten-block fall are queued. Neither the water a player
+/// teleports into nor a cobweb above the destination can cushion the earlier landing.
+#[test]
+#[ignore = "daily"]
+fn a_teleport_cannot_cushion_a_landing_on_farmland() {
+    let mut resources = None;
+    for (y, block) in [(100, "water"), (102, "cobweb")] {
+        let mut g = scene(&mut resources, false);
+        assert!(g.run_command("gamerule natural_health_regeneration false"));
+        assert!(g.run_command("setblock 12 99 12 minecraft:farmland"));
+        assert!(g.run_command(&format!("setblock 4 {y} 5 minecraft:{block}")));
+        tick_with_moves(&mut g, &[104.0]);
+        queue_landing(&mut g, 12.5, 99.9375);
+        g.tick_lan_packets();
+        let hub = &mut g.lan.as_mut().unwrap().hub;
+        assert_eq!(hub.guests[0].position, [12.5, 99.9375, 12.5]);
+        hub.teleport_command(0, [4.5, 100.0, 5.5], [false; 3]);
+        g.tick_lan(false);
+        assert!(
+            g.run_command("execute if block 12 99 12 minecraft:dirt"),
+            "{block}"
+        );
+        assert_eq!(
+            g.lan.as_ref().unwrap().hub.guests[0].health,
+            13.0,
+            "{block}"
+        );
+    }
+}
