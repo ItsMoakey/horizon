@@ -581,6 +581,63 @@ fn the_first_rider_in_drives_the_boat() {
     );
 }
 
+/// AbstractBoat.tick runs the block passes on both sides of a ride. Only
+/// the authority counts the drop there. The server checks its guest's
+/// packets before it knows which blocks the boat crossed.
+#[test]
+#[ignore = "daily"]
+fn a_boats_fall_uses_the_water_or_web_crossed_between_packets() {
+    use crate::game::boats::Boat;
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-fall-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_origin(&mut game, Chunk::empty(0, 0));
+    host_vehicle_game(&mut game, "boat-fall-test", 2);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+
+    let start = Vec3::new(3.5, 205.5, 4.5);
+    let packet = play::MoveVehicleRequest {
+        position: [8.5, 205.375, 4.5],
+        yaw: 0.0,
+        pitch: 0.0,
+        on_ground: false,
+    };
+    for (name, after_effects) in [("minecraft:water", 4.125), ("minecraft:cobweb", 0.0)] {
+        let state = game.pack.assets.registry.default_state(name).unwrap();
+        game.world.set(6, 205, 4, state).unwrap();
+        let mut boat = Boat::new(7, "oak".into(), start, 0.0);
+        boat.fall_distance = 4.0;
+        boat.velocity = Vec3::new(5.0, -0.125, 0.0);
+        let moved = game.tick_boat(boat.clone(), false);
+        assert!(moved.position.x > 7.75 && moved.position.y < start.y);
+        assert_eq!(moved.fall_distance, 0.0, "server move through {name}");
+
+        boat.velocity = Vec3::ZERO;
+        game.boats.clear();
+        game.boats.push(boat);
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(2, |g| g.vehicle_good = Some(start.components()))
+            .unwrap();
+        tick_then_move(&mut game, 2, &packet);
+        assert_eq!(game.boats[0].position.x, 8.5);
+        assert_eq!(game.boats[0].fall_distance, 4.125, "packet before {name}");
+        game.tick_boats();
+        assert_eq!(game.boats[0].fall_distance, after_effects, "crossed {name}");
+        tick_then_move(&mut game, 2, &packet);
+        assert_eq!(game.boats[0].fall_distance, 0.0, "next check after {name}");
+    }
+}
+
 /// The SMP land→water sink (#23894): the driver's client ticks its boat,
 /// sends each new place with `guest_move_vehicle`, and applies the
 /// server boat's velocity whenever the tracker would broadcast it (only
