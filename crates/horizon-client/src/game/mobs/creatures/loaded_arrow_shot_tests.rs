@@ -393,6 +393,25 @@ fn water_grazed_by_a_landing_rocket_prevents_its_ground_event() {
     });
 }
 
+/// `EntityFluidInteraction.getFallDistanceMultiplier` halves the whole
+/// fall in lava, including on the first tick and the tick the rocket leaves.
+#[test]
+#[ignore = "daily"]
+fn a_rocket_in_lava_halves_the_fall_including_its_drop() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 6 202 10 lava"));
+        assert!(game.run_command(
+            "summon firework_rocket 6.5 202.75 10.5 {LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b,fall_distance:4d,Motion:[0d,-0.5d,0d]}"
+        ));
+        game.update_chunk_tickets();
+        for (height, fall) in [(202.25, 2.25), (201.75, 1.375)] {
+            game.tick_rockets();
+            assert_eq!(game.rockets[0].position.y, height);
+            assert_eq!(game.rockets[0].fall_distance, fall);
+        }
+    });
+}
+
 /// #14318: an angled rocket falling onto stone builds up its fall and posts
 /// HIT_GROUND when it lands (`Entity.checkFallDamage`); one falling into water
 /// splashes once (`Entity.doWaterSplashEffect`: the sound and SPLASH) and lands

@@ -2717,6 +2717,26 @@ mod h255_mob_piston_ground_tests {
         });
     }
 
+    /// The final quarter block raises the dry landing from one point of
+    /// damage to two. The shallow water first touched on landing erases both.
+    #[test]
+    #[ignore = "daily"]
+    fn a_downward_piston_push_checks_the_fall_when_the_mob_lands() {
+        with_game(|game| {
+            assert!(game.run_command("setblock 4 200 4 water[level=7]"));
+            for (n, x, health) in [(1, 4.5, 10.0), (2, 8.5, 8.0)] {
+                let i = added_mob(game, n, "pig", true, x);
+                game.mobs[i].position.y = 200.25;
+                game.mobs[i].on_ground = false;
+                game.mobs[i].fall_distance = 4.875;
+                added_push(game, i, Vec3::new(0.0, -0.5, 0.0));
+                assert_eq!(game.mobs[i].position.y, 200.0);
+                assert_eq!(game.mobs[i].fall_distance, 0.0);
+                assert_eq!(game.mobs[i].health, health, "at x={x}");
+            }
+        });
+    }
+
     /// The native `Entity.move(SELF)` displacement takes the x leg first.
     /// The second pig's straight diagonal would hit water, but its actual path is dry.
     #[test]
