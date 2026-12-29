@@ -548,7 +548,12 @@ impl Game<'_> {
             // checkFallDamage saves lastYd before the collisions below zero it.
             b.last_yd = b.velocity.y;
             // Only the first block pass counts the drop.
-            self.boat_effects_to_current(&mut b, from, Some(movement));
+            let record = MovementRecord {
+                from,
+                to: b.position,
+                original: Some(movement),
+            };
+            self.boat_block_effects(&mut b, record);
             b.fall_distance = self.boat_fall(&b, b.position.y - from.y);
             if horizon_world::entity_move::horizontal_axis_blocked(movement.x, moved.x) {
                 b.velocity.x = 0.0;
@@ -560,10 +565,7 @@ impl Game<'_> {
                 b.velocity.y = 0.0;
             }
         }
-        // AbstractBoat.tick repeats the direct old-to-current path without
-        // counting the drop again.
-        let old = b.previous;
-        self.boat_effects_to_current(&mut b, old, None);
+        self.boat_stuck_in_blocks(&mut b);
         // Entity.move's last step: soul sand and honey slow the boat too.
         let factor = crate::motion::block_speed_factor_at(
             &self.world,
@@ -780,16 +782,15 @@ impl Game<'_> {
         if driven.contains(&id) {
             let mut b = self.boats[i].clone();
             self.sample_boat_fluids(&mut b);
-            let mut old = b.position;
+            // Entity.commonTick sets the old position after the packet.
+            // Only the recorded moves can reach blocks along the way.
+            b.previous = b.position;
             if let Some(moves) = b.client_moves.take() {
-                old = b.previous;
                 for movement in moves.ending_at(b.position) {
                     self.boat_block_effects(&mut b, movement);
                 }
             }
-            // The packet already counted the drop. The direct second pass
-            // can still reset it even when the boat is stationary.
-            self.boat_effects_to_current(&mut b, old, None);
+            self.boat_stuck_in_blocks(&mut b);
             self.boats.update(i, |boat| {
                 boat.client_moves = None;
                 boat.stuck = b.stuck;
@@ -1022,16 +1023,15 @@ impl Game<'_> {
         }
         cells
     }
-    /// `AbstractBoat.tick` applies a single path to the current position.
-    fn boat_effects_to_current(&self, b: &mut Boat, from: Vec3, original: Option<Vec3>) {
-        self.boat_block_effects(
-            b,
-            MovementRecord {
-                from,
-                to: b.position,
-                original,
-            },
-        );
+    /// `AbstractBoat.tick` makes a direct second pass. A cobweb or powder
+    /// snow can still stop the boat's fall, but the drop is already counted.
+    fn boat_stuck_in_blocks(&self, b: &mut Boat) {
+        let direct = MovementRecord {
+            from: b.previous,
+            to: b.position,
+            original: None,
+        };
+        self.boat_block_effects(b, direct);
     }
     /// `Entity.checkInsideBlocks` visits the whole path. A cobweb or powder
     /// snow resets the fall on contact and slows the next move. Water sets

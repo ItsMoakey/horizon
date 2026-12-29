@@ -603,21 +603,40 @@ fn a_boats_fall_uses_the_water_or_web_crossed_between_packets() {
     game.lan.as_mut().unwrap().hub.guests.push(driver);
 
     let start = Vec3::new(3.5, 205.5, 4.5);
-    let packet = play::MoveVehicleRequest {
-        position: [8.5, 205.375, 4.5],
-        yaw: 0.0,
-        pitch: 0.0,
-        on_ground: false,
-    };
-    for (name, after_effects) in [("minecraft:water", 4.125), ("minecraft:cobweb", 0.0)] {
+    let air = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:air")
+        .unwrap();
+    // At z=6 only the straight line between the endpoints crosses the
+    // block. The packet's axis-ordered path goes around it.
+    for (name, z, after_effects, next) in [
+        ("minecraft:water", 4, 4.125, 0.0),
+        ("minecraft:cobweb", 4, 0.0, 0.0),
+        ("minecraft:water", 6, 4.125, 4.125),
+        ("minecraft:cobweb", 6, 4.125, 4.125),
+    ] {
+        let dz = if z == 4 { 0.0 } else { 4.0 };
+        let packet = play::MoveVehicleRequest {
+            position: [8.5, 205.375, start.z + dz],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        };
         let state = game.pack.assets.registry.default_state(name).unwrap();
-        game.world.set(6, 205, 4, state).unwrap();
+        game.world.set(6, 205, z, state).unwrap();
         let mut boat = Boat::new(7, "oak".into(), start, 0.0);
         boat.fall_distance = 4.0;
-        boat.velocity = Vec3::new(5.0, -0.125, 0.0);
+        boat.velocity = Vec3::new(5.0, -0.125, dz);
         let moved = game.tick_boat(boat.clone(), false);
         assert!(moved.position.x > 7.75 && moved.position.y < start.y);
-        assert_eq!(moved.fall_distance, 0.0, "server move through {name}");
+        if z == 6 && name == "minecraft:water" {
+            // The second pass touches water after counting the drop.
+            assert!((moved.fall_distance - 4.165).abs() < 1e-8);
+        } else {
+            assert_eq!(moved.fall_distance, 0.0, "server move through {name}");
+        }
 
         boat.velocity = Vec3::ZERO;
         game.boats.clear();
@@ -634,7 +653,8 @@ fn a_boats_fall_uses_the_water_or_web_crossed_between_packets() {
         game.tick_boats();
         assert_eq!(game.boats[0].fall_distance, after_effects, "crossed {name}");
         tick_then_move(&mut game, 2, &packet);
-        assert_eq!(game.boats[0].fall_distance, 0.0, "next check after {name}");
+        assert_eq!(game.boats[0].fall_distance, next, "next check after {name}");
+        game.world.set(6, 205, z, air).unwrap();
     }
 }
 
