@@ -234,6 +234,40 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         assert_eq!(game.orbs[i].fall_distance, 0.0);
     });
 }
+#[test]
+#[ignore = "daily"]
+fn a_canceled_orb_move_keeps_fluid_contact_without_landing() {
+    use horizon_client::entities::OrbMove;
+    with_game(|game| {
+        assert!(game.run_command("summon experience_orb 6.5 200 10.5 {Value:1}"));
+        let i = game.orbs.len() - 1;
+        start_events();
+        for (in_water, ticks, expected) in [(true, 2, 0.0), (false, 1, 4.0), (false, 2, 2.0)] {
+            let orb = &mut game.orbs[i];
+            orb.fall_distance = 4.0;
+            orb.on_ground = true;
+            orb.ticks = ticks;
+            let from = orb.position;
+            game.orb_moved(
+                i,
+                OrbMove {
+                    skipped: true,
+                    from,
+                    original: None,
+                    in_water,
+                    in_lava: !in_water,
+                    reset_fall: false,
+                    clear_freeze: false,
+                },
+            );
+            assert_eq!(game.orbs[i].fall_distance, expected);
+        }
+        let events =
+            crate::game::sculk::TEST_POSTED_EVENTS.with(|v| v.borrow_mut().take().unwrap());
+        assert!(!events.iter().any(|e| e.0 == "minecraft:hit_ground"));
+    });
+}
+
 /// `Entity.applyEffectsFromBlocks`: a half-block drop adds to the fall after
 /// a web resets it, but water brushing the side erases even this drop.
 #[test]

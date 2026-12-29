@@ -658,6 +658,59 @@ fn a_boats_fall_uses_the_water_or_web_crossed_between_packets() {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn reboarding_after_an_undriven_tick_does_not_replay_a_web_crossing() {
+    use crate::game::boats::Boat;
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-reboard-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_origin(&mut game, Chunk::empty(0, 0));
+    host_vehicle_game(&mut game, "boat-reboard-test", 2);
+    let start = Vec3::new(3.5, 205.5, 4.5);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
+    driver.vehicle_good = Some(start.components());
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+    let mut boat = Boat::new(7, "oak".into(), start, 0.0);
+    boat.no_gravity = true;
+    boat.fall_distance = 4.0;
+    game.boats.push(boat);
+    assert!(game.run_command("setblock 6 205 4 cobweb"));
+    tick_then_move(
+        &mut game,
+        2,
+        &play::MoveVehicleRequest {
+            position: [8.5, 205.375, 4.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        },
+    );
+    assert_eq!(game.boats[0].fall_distance, 4.125);
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(2, Guest::stop_riding)
+        .unwrap();
+    game.tick_boats();
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(2, |g| g.vehicle = Some(7))
+        .unwrap();
+    game.tick_boats();
+    assert_eq!(game.boats[0].fall_distance, 4.125);
+    assert_eq!(game.boats[0].stuck, Vec3::ZERO);
+}
+
 /// The SMP land→water sink (#23894): the driver's client ticks its boat,
 /// sends each new place with `guest_move_vehicle`, and applies the
 /// server boat's velocity whenever the tracker would broadcast it (only

@@ -655,7 +655,18 @@ impl Game<'_> {
     /// `ExperienceOrb.tick`: the move's block effects precede the fall
     /// check. Only a fall left after them runs `fallOn` and posts HIT_GROUND.
     pub(super) fn orb_moved(&mut self, i: usize, step: horizon_client::entities::OrbMove) {
-        if step.skipped || self.remote.is_some() || self.options.execution_role.is_client() {
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        if step.skipped {
+            // Canceling Entity.move skips the landing, but not the fluid
+            // contact already sampled in baseTick (isInLava skips tick one).
+            let orb = &mut self.orbs[i];
+            if step.in_water {
+                orb.fall_distance = 0.0;
+            } else if step.in_lava && orb.ticks > 1 {
+                orb.fall_distance *= 0.5;
+            }
             return;
         }
         let o = &self.orbs[i];

@@ -727,6 +727,11 @@ impl Game<'_> {
         let Some(i) = self.boats.iter().position(|b| b.id == id) else {
             return;
         };
+        // A guest may stop riding between the packet and this tick without
+        // going through dismount. A later driver must not replay that path.
+        if self.boats[i].client_moves.is_some() && !driven.contains(&id) {
+            self.boats.update(i, |boat| boat.client_moves = None);
+        }
         let p = self.boats[i].position;
         if !ticking(p.x.floor() as i32, p.z.floor() as i32) || round.canceled(id) {
             return;
