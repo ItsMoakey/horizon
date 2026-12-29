@@ -800,7 +800,7 @@ impl Game<'_> {
         }
         if let EntityHandle::Mob(i) = handle {
             if self.mobs[i].horizontal_collision || movement.y != moved.y {
-                self.finish_mob_move(i, movement, moved, None);
+                self.restitute_mob_move(i, movement, moved);
             }
         } else {
             self.restitute_piston(target, movement, moved);
@@ -1417,6 +1417,12 @@ impl Game<'_> {
         };
         self.piston_block_triggers(before, after);
         self.piston_cactus_contact(target, before, after, pricked);
+    }
+
+    /// A mod's direct move only needs restitution here. Its own path
+    /// already accounted for the blocks crossed during the move.
+    fn restitute_mob_move(&mut self, i: usize, limited: Vec3, resolved: Vec3) {
+        self.finish_mob_move(i, limited, resolved, None);
     }
 
     /// After restitution, `PistonMovingBlockEntity.moveEntityByPiston` calls
